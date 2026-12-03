@@ -13,6 +13,8 @@
   var DEFAULT_PRESET_DAYS = 30;
   var LATE_LIMIT = 20;
   var SVG_NS = 'http://www.w3.org/2000/svg';
+  var THEME_KEY = 'theme';
+  var THEMES = ['light', 'dark'];
 
   // ---------- API client ----------
 
@@ -102,12 +104,25 @@
     return Math.round((parseIso(iso) - parseIso(today)) / 86400000);
   }
 
+  /**
+   * The theme to show: a stored choice when it is valid, otherwise what the operating
+   * system prefers, otherwise light.
+   */
+  function resolveTheme(stored, prefersDark) {
+    if (THEMES.indexOf(stored) !== -1) {
+      return stored;
+    }
+    return prefersDark ? 'dark' : 'light';
+  }
+
   // ---------- App ----------
 
   function initApp(document, fetchImpl) {
     var api = createApi(fetchImpl);
+    var win = document.defaultView;
 
     var els = {
+      themeToggle: document.getElementById('theme-toggle'),
       status: document.getElementById('status-line'),
       form: document.getElementById('range-form'),
       from: document.getElementById('range-from'),
@@ -130,6 +145,7 @@
       from: null,
       to: null,
       preset: DEFAULT_PRESET_DAYS,
+      theme: null,
       kpis: null,
       onTime: [],
       late: [],
@@ -333,6 +349,46 @@
       return load(range.from, range.to);
     }
 
+    // ---------- Theme ----------
+
+    /** localStorage can throw (private mode, blocked site data): treat that as "nothing stored". */
+    function readStoredTheme() {
+      try {
+        return win.localStorage.getItem(THEME_KEY);
+      } catch (err) {
+        return null;
+      }
+    }
+
+    function storeTheme(name) {
+      try {
+        win.localStorage.setItem(THEME_KEY, name);
+      } catch (err) {
+        // The choice still applies for this page view, it just will not survive a reload.
+      }
+    }
+
+    function osPrefersDark() {
+      return Boolean(win.matchMedia && win.matchMedia('(prefers-color-scheme: dark)').matches);
+    }
+
+    /** Colours come from CSS variables keyed on data-theme; nothing colour-related happens here. */
+    function applyTheme(name) {
+      state.theme = name;
+      document.documentElement.setAttribute('data-theme', name);
+      var next = name === 'dark' ? 'light' : 'dark';
+      els.themeToggle.textContent = (next === 'dark' ? 'Dark' : 'Light') + ' theme';
+      els.themeToggle.setAttribute('aria-label', 'Switch to the ' + next + ' theme');
+    }
+
+    els.themeToggle.addEventListener('click', function () {
+      var next = state.theme === 'dark' ? 'light' : 'dark';
+      applyTheme(next);
+      storeTheme(next);
+    });
+
+    applyTheme(resolveTheme(readStoredTheme(), osPrefersDark()));
+
     els.form.addEventListener('submit', function (event) {
       event.preventDefault();
       state.preset = null;
@@ -372,7 +428,8 @@
     formatMoney: formatMoney,
     barWidths: barWidths,
     applyPreset: applyPreset,
-    daysUntil: daysUntil
+    daysUntil: daysUntil,
+    resolveTheme: resolveTheme
   };
 
   if (typeof module !== 'undefined') {
