@@ -1,6 +1,6 @@
 const fs = require('fs');
 const path = require('path');
-const { loadApp, requireApp, APP_PATH } = require('./setup/loadApp');
+const { loadApp, requireApp, readIndexHtml, createFakeApi, APP_PATH } = require('./setup/loadApp');
 
 const CSS_PATH = path.join(path.dirname(APP_PATH), 'style.css');
 const STORAGE_KEY = 'theme';
@@ -24,13 +24,26 @@ function toggle() {
   return document.getElementById('theme-toggle');
 }
 
+// Every initApp() adds a 'storage' listener to the shared jsdom window. Record them and remove
+// them after each test, so a test only ever talks to the instance it started.
+let storageListeners;
+
 beforeEach(() => {
   window.localStorage.clear();
   document.documentElement.removeAttribute('data-theme');
   delete window.matchMedia;
+  storageListeners = [];
+  const addEventListener = window.addEventListener.bind(window);
+  jest.spyOn(window, 'addEventListener').mockImplementation((type, listener, options) => {
+    if (type === 'storage') {
+      storageListeners.push(listener);
+    }
+    return addEventListener(type, listener, options);
+  });
 });
 
 afterEach(() => {
+  storageListeners.forEach((listener) => window.removeEventListener('storage', listener));
   jest.restoreAllMocks();
 });
 
@@ -52,6 +65,34 @@ function cssRules() {
 }
 
 const COLOUR_LITERAL = /#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(/g;
+
+// Properties that carry a colour. Outside the theme blocks their value must be var(...),
+// inherit, currentColor or none (plus the lengths and line styles of shorthands like border).
+const COLOUR_PROPS = new RegExp(
+  '^(color|background(-color|-image)?|fill|stroke|outline(-color)?|border(-(top|right|bottom|left))?(-color)?' +
+  '|box-shadow|text-shadow|text-decoration-color|caret-color|accent-color|column-rule(-color)?)$'
+);
+
+function nonVariableColourDeclarations(rule) {
+  return rule.body
+    .split(';')
+    .map((d) => d.trim())
+    .filter(Boolean)
+    .filter((d) => {
+      const i = d.indexOf(':');
+      const prop = d.slice(0, i).trim();
+      const value = d.slice(i + 1).trim();
+      if (!COLOUR_PROPS.test(prop)) {
+        return false;
+      }
+      const rest = value
+        .replace(/var\([^)]*\)/g, '')
+        .replace(/\b(inherit|currentColor|none|solid|dashed|dotted|double|hidden|inset)\b/gi, '')
+        .replace(/-?\d*\.?\d+(px|rem|em|%)?/g, '')
+        .trim();
+      return rest !== '';
+    });
+}
 
 function isThemeBlock(rule) {
   return /:root|\[data-theme/.test(rule.selector);
@@ -107,6 +148,16 @@ describe('AC-1: theme toggle button', () => {
     expect(toggle().textContent.toLowerCase()).toContain('dark');
   });
 
+  test('the toggle stays hidden until app.js has set its label (class "ready")', async () => {
+    document.body.innerHTML = '<button id="theme-toggle" class="theme-toggle" type="button">Dark theme</button>';
+    expect(toggle().classList.contains('ready')).toBe(false);
+    await loadApp();
+    expect(toggle().classList.contains('ready')).toBe(true);
+    const rule = cssRules().find((r) => r.selector === '.theme-toggle:not(.ready)');
+    expect(rule).toBeDefined();
+    expect(rule.body).toMatch(/visibility\s*:\s*hidden/);
+  });
+
   test('each click switches data-theme between light and dark', async () => {
     mockPrefersDark(false);
     await loadApp();
@@ -129,9 +180,31 @@ describe('AC-2: data-theme attribute and CSS variables', () => {
   test('style.css keeps every colour literal inside the theme variable blocks', () => {
     const offenders = cssRules()
       .filter((rule) => !isThemeBlock(rule))
-      .filter((rule) => rule.body.match(COLOUR_LITERAL) !== null)
+      .filter((rule) => rule.body.match(COLOUR_LITERAL) !== null || nonVariableColourDeclarations(rule).length > 0)
       .map((rule) => rule.selector);
     expect(offenders).toEqual([]);
+  });
+
+  test('the colour check also catches named colours and accepts variable-based shorthands', () => {
+    expect(nonVariableColourDeclarations({ body: 'background: white;' })).toHaveLength(1);
+    expect(nonVariableColourDeclarations({ body: 'color: red; fill: blue;' })).toHaveLength(2);
+    expect(nonVariableColourDeclarations({ body: 'border: 1px solid var(--border); fill: none;' })).toHaveLength(0);
+    expect(nonVariableColourDeclarations({ body: 'border-collapse: collapse; border-radius: 4px;' })).toHaveLength(0);
+    expect(nonVariableColourDeclarations({ body: 'box-shadow: 0 1px 2px black;' })).toHaveLength(1);
+    expect(nonVariableColourDeclarations({ body: 'box-shadow: inset 0 1px 2px var(--border);' })).toHaveLength(0);
+    expect(nonVariableColourDeclarations({ body: 'background-image: linear-gradient(red, blue);' })).toHaveLength(1);
+    expect(nonVariableColourDeclarations({ body: 'background: url(x.png) no-repeat;' })).toHaveLength(1);
+    expect(nonVariableColourDeclarations({ body: 'caret-color: red; accent-color: var(--accent);' })).toHaveLength(1);
+  });
+
+  test('the header keeps two children: the title block and one actions wrapper with form and toggle', async () => {
+    await loadApp();
+    const header = document.getElementById('app-header');
+    expect(header.children).toHaveLength(2);
+    const actions = header.querySelector('.header-actions');
+    expect(actions).not.toBeNull();
+    expect(actions.contains(document.getElementById('range-form'))).toBe(true);
+    expect(actions.contains(toggle())).toBe(true);
   });
 
   test('the light and the dark block define the same variables', () => {
@@ -175,7 +248,8 @@ describe('AC-2: data-theme attribute and CSS variables', () => {
       ['--heading', '--surface'],
       ['--error', '--bg'],
       ['--due-text', '--due-bg'],
-      ['--accent-text', '--accent']
+      ['--accent-text', '--accent'],
+      ['--accent-text', '--accent-hover']
     ];
     text.forEach(([fg, bg]) => {
       expect([fg, bg, contrast(v[fg], v[bg]) >= 4.5]).toEqual([fg, bg, true]);
@@ -232,6 +306,88 @@ describe('AC-3: the choice is persisted and restored', () => {
     expect(theme()).toBe('light');
     expect(() => toggle().click()).not.toThrow();
     expect(theme()).toBe('dark');
+  });
+});
+
+describe('a page without the toggle', () => {
+  test('the dashboard still loads and keeps its data-theme when #theme-toggle is missing', async () => {
+    const body = readIndexHtml().match(/<body>([\s\S]*)<\/body>/)[1]
+      .replace(/<script[^>]*><\/script>/g, '')
+      .replace(/<button id="theme-toggle"[^>]*>[^<]*<\/button>/, '');
+    document.body.innerHTML = body;
+    expect(toggle()).toBeNull();
+
+    const app = requireApp().initApp(document, createFakeApi().fetchImpl);
+    await app.ready;
+
+    expect(document.querySelector('#kpi-on-time .kpi-value').textContent).toBe('93.7%');
+    expect(['light', 'dark']).toContain(theme());
+  });
+});
+
+describe('other tabs and windows', () => {
+  test('a theme change stored by another tab is applied here', async () => {
+    mockPrefersDark(false);
+    await loadApp();
+    expect(theme()).toBe('light');
+    window.dispatchEvent(new StorageEvent('storage', { key: STORAGE_KEY, newValue: 'dark' }));
+    expect(theme()).toBe('dark');
+    expect(toggle().textContent.toLowerCase()).toContain('light');
+  });
+
+  test('storage events for other keys are ignored', async () => {
+    mockPrefersDark(false);
+    await loadApp();
+    window.dispatchEvent(new StorageEvent('storage', { key: 'something-else', newValue: 'dark' }));
+    expect(theme()).toBe('light');
+  });
+});
+
+describe('no flash of the wrong theme (inline script in <head>)', () => {
+  function headScriptSource() {
+    const match = readIndexHtml().match(/<head>[\s\S]*?<script>([\s\S]*?)<\/script>/);
+    expect(match).not.toBeNull();
+    return match[1];
+  }
+
+  function runHeadScript() {
+    new Function(headScriptSource())();
+  }
+
+  test('uses the same storage key and theme names as app.js', () => {
+    const appSource = fs.readFileSync(APP_PATH, 'utf8');
+    const key = appSource.match(/var THEME_KEY = '([^']+)'/)[1];
+    const names = appSource.match(/var THEMES = \[([^\]]+)\]/)[1].match(/'([^']+)'/g).map((s) => s.slice(1, -1));
+    expect(key).toBe(STORAGE_KEY);
+    expect(names.sort()).toEqual(['dark', 'light']);
+    const script = headScriptSource();
+    expect(script).toContain("getItem('" + key + "')");
+    names.forEach((name) => expect(script).toContain("'" + name + "'"));
+  });
+
+  test('applies a stored theme before app.js runs', () => {
+    window.localStorage.setItem(STORAGE_KEY, 'dark');
+    runHeadScript();
+    expect(theme()).toBe('dark');
+  });
+
+  test('ignores an invalid stored value and follows the OS, then light', () => {
+    window.localStorage.setItem(STORAGE_KEY, 'purple');
+    mockPrefersDark(true);
+    runHeadScript();
+    expect(theme()).toBe('dark');
+    delete window.matchMedia;
+    runHeadScript();
+    expect(theme()).toBe('light');
+  });
+
+  test('survives a throwing localStorage', () => {
+    jest.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('denied');
+    });
+    mockPrefersDark(false);
+    expect(runHeadScript).not.toThrow();
+    expect(theme()).toBe('light');
   });
 });
 

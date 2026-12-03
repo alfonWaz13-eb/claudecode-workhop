@@ -49,7 +49,7 @@
   --input-border: #4b5563;
   --hover: #2a313c;
   --accent: #a35f33;
-  --accent-hover: #b86e3f;
+  --accent-hover: #9a552b;
   --accent-text: #ffffff;
   --active-bg: #3a2f24;
   --active-border: #a98467;
@@ -101,6 +101,13 @@ body {
 .subtitle {
   margin: 4px 0 0;
   color: var(--muted);
+}
+
+.header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
 }
 
 .range-form {
@@ -163,6 +170,11 @@ button:hover {
 
 .theme-toggle {
   white-space: nowrap;
+}
+
+/* The static label is only right for the light theme; app.js adds .ready once it has set it. */
+.theme-toggle:not(.ready) {
+  visibility: hidden;
 }
 
 /* Status line */

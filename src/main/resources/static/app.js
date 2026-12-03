@@ -13,6 +13,8 @@
   var DEFAULT_PRESET_DAYS = 30;
   var LATE_LIMIT = 20;
   var SVG_NS = 'http://www.w3.org/2000/svg';
+  // The inline script in index.html <head> repeats THEME_KEY and THEMES so it can set data-theme
+  // before the first paint. Change them together; theme.test.js checks that they match.
   var THEME_KEY = 'theme';
   var THEMES = ['light', 'dark'];
 
@@ -377,14 +379,26 @@
       state.theme = name;
       document.documentElement.setAttribute('data-theme', name);
       var next = name === 'dark' ? 'light' : 'dark';
-      els.themeToggle.textContent = (next === 'dark' ? 'Dark' : 'Light') + ' theme';
-      els.themeToggle.setAttribute('aria-label', 'Switch to the ' + next + ' theme');
+      if (els.themeToggle) {
+        els.themeToggle.textContent = (next === 'dark' ? 'Dark' : 'Light') + ' theme';
+        els.themeToggle.setAttribute('aria-label', 'Switch to the ' + next + ' theme');
+        els.themeToggle.classList.add('ready'); // CSS keeps the button hidden until its label is right
+      }
     }
 
-    els.themeToggle.addEventListener('click', function () {
-      var next = state.theme === 'dark' ? 'light' : 'dark';
-      applyTheme(next);
-      storeTheme(next);
+    if (els.themeToggle) {
+      els.themeToggle.addEventListener('click', function () {
+        var next = state.theme === 'dark' ? 'light' : 'dark';
+        applyTheme(next);
+        storeTheme(next);
+      });
+    }
+
+    // Keep other open tabs and windows in step: a change (or a clear, key === null) of the stored theme.
+    win.addEventListener('storage', function (event) {
+      if (event.key === THEME_KEY || event.key === null) {
+        applyTheme(resolveTheme(event.newValue, osPrefersDark()));
+      }
     });
 
     applyTheme(resolveTheme(readStoredTheme(), osPrefersDark()));

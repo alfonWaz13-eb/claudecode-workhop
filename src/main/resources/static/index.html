@@ -4,6 +4,18 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Marlowe &amp; Finch Operations</title>
+  <script>
+    // Set the theme before the first paint so a dark theme never flashes light. Same key and
+    // validation as resolveTheme() in app.js; app.js takes over once it has loaded.
+    (function () {
+      var theme = null;
+      try { theme = localStorage.getItem('theme'); } catch (e) { /* treat as nothing stored */ }
+      if (theme !== 'light' && theme !== 'dark') {
+        theme = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+      }
+      document.documentElement.setAttribute('data-theme', theme);
+    })();
+  </script>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -14,18 +26,20 @@
         <p id="app-subtitle" class="subtitle">Deliveries, tickets, revenue and renewals</p>
       </div>
 
-      <form id="range-form" class="range-form" autocomplete="off">
-        <label class="range-field">From <input id="range-from" type="date" required></label>
-        <label class="range-field">To <input id="range-to" type="date" required></label>
-        <button id="range-apply" type="submit">Apply</button>
-        <div class="presets" role="group" aria-label="Presets">
-          <button id="preset-7" class="preset" type="button">7 days</button>
-          <button id="preset-30" class="preset active" type="button">30 days</button>
-          <button id="preset-90" class="preset" type="button">90 days</button>
-        </div>
-      </form>
+      <div class="header-actions">
+        <form id="range-form" class="range-form" autocomplete="off">
+          <label class="range-field">From <input id="range-from" type="date" required></label>
+          <label class="range-field">To <input id="range-to" type="date" required></label>
+          <button id="range-apply" type="submit">Apply</button>
+          <div class="presets" role="group" aria-label="Presets">
+            <button id="preset-7" class="preset" type="button">7 days</button>
+            <button id="preset-30" class="preset active" type="button">30 days</button>
+            <button id="preset-90" class="preset" type="button">90 days</button>
+          </div>
+        </form>
 
-      <button id="theme-toggle" class="theme-toggle" type="button">Dark theme</button>
+        <button id="theme-toggle" class="theme-toggle" type="button">Dark theme</button>
+      </div>
     </header>
 
     <main>
